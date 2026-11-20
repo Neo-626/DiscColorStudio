@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace DiscColorStudio;
@@ -99,7 +99,8 @@ public sealed class Design
 {
     public string ColourMethod { get; set; } = "measured";
     public string LadderModelVersion { get; set; } = "ladder-full-response-1";
-    [JsonIgnore] public bool UsesLadder => ColourMethod == "ladder";
+    [JsonIgnore] public bool UsesLadder => ColourMethod is "ladder" or "spatial-ladder";
+    [JsonIgnore] public bool UsesSpatialLadder => ColourMethod == "spatial-ladder";
     public AngleColorSettings? AngleColor { get; set; }
     [JsonIgnore] public Dictionary<string,byte[]> AngleProfileAssets { get; set; } = [];
     [JsonIgnore] public bool HasAngleColor => !UsesLadder && Layers.Any(UsesAngleColor);
@@ -192,6 +193,7 @@ public sealed class Design
     }
     internal Design ForStorage()
     {
+        if(UsesSpatialLadder){var v9=Clone();SpatialLadder.Prepare(v9);v9.Format="disc-color-design-v9";return v9;}
         if(Layers.Any(l=>l.LadderViewing is not null)){var v8=Clone();v8.Format="disc-color-design-v8";return v8;}
         if(Layers.Any(l=>l.LadderPlacement is not null)){var v7=Clone();v7.Format="disc-color-design-v7";return v7;}
         if(Layers.Any(l=>l.LadderObservation is not null)){var v6=Clone();v6.Format="disc-color-design-v6";return v6;}
@@ -203,9 +205,9 @@ public sealed class Design
     }
     public void Validate()
     {
-        if (Format is not ("disc-color-design-v1" or "disc-color-design-v2" or "disc-color-design-v3" or "disc-color-design-v4" or "disc-color-design-v5" or "disc-color-design-v6" or "disc-color-design-v7" or "disc-color-design-v8")) throw new InvalidDataException(Ui.Text("不是受支持的彩色盘面工程。"));
-        if(ColourMethod is not ("measured" or "ladder"))throw new InvalidDataException("Unknown colour method");
-        if(UsesLadder && LadderModelVersion!="ladder-full-response-1")throw new InvalidDataException("Unsupported band-ladder model version");
+        if (Format is not ("disc-color-design-v1" or "disc-color-design-v2" or "disc-color-design-v3" or "disc-color-design-v4" or "disc-color-design-v5" or "disc-color-design-v6" or "disc-color-design-v7" or "disc-color-design-v8" or "disc-color-design-v9")) throw new InvalidDataException(Ui.Text("不是受支持的彩色盘面工程。"));
+        if(ColourMethod is not ("measured" or "ladder" or "spatial-ladder"))throw new InvalidDataException("Unknown colour method");
+        if(UsesLadder && LadderModelVersion!=(UsesSpatialLadder?"spatial-ladder-response-1":"ladder-full-response-1"))throw new InvalidDataException("Unsupported band-ladder model version");
         AngleColor?.Validate(AngleProfileAssets);
         Geometry.Validate();
         ImageDefaults?.Validate();

@@ -1,7 +1,7 @@
 using System.Text.Json;
 namespace DiscColorStudio;
 
-internal readonly record struct LVec(double X,double Y,double Z)
+public readonly record struct LVec(double X,double Y,double Z)
 {
     public static LVec operator +(LVec a,LVec b)=>new(a.X+b.X,a.Y+b.Y,a.Z+b.Z);
     public static LVec operator -(LVec a,LVec b)=>new(a.X-b.X,a.Y-b.Y,a.Z-b.Z);
@@ -13,7 +13,7 @@ internal readonly record struct LVec(double X,double Y,double Z)
     public double Norm=>Math.Sqrt(Dot(this));
     public double this[int i]=>i==0?X:i==1?Y:Z;
 }
-internal readonly record struct LadderPixel(float R,float G,float B)
+public readonly record struct LadderPixel(float R,float G,float B)
 {public LVec Vector=>new(R,G,B);}
 internal sealed class LadderCarrier
 {
@@ -31,50 +31,133 @@ internal sealed class LadderModelData
 internal sealed class LadderMath
 {
     internal static readonly Lazy<LadderMath> Shared=new(()=>new());
+    internal static readonly Lazy<LadderMath> Spatial=new(()=>new(true));
+    internal static LadderMath For(Design d)=>d.UsesSpatialLadder?Spatial.Value:Shared.Value;
+    internal readonly bool IsSpatial;
+    internal readonly LadderCarrier[] Slots;
     internal readonly LadderModelData Data;
     internal readonly LVec White;
     internal readonly int[] Cycle,Rank;
     private readonly LVec[] off;
     private readonly double halfLog;
+    private readonly double[] slotShares;
     private static readonly double[] LinearBytes=Enumerable.Range(0,256).Select(i=>Linear(i/255d)).ToArray();
     private static readonly LVec D65=new(.9505,1,1.089);
     internal static LVec V(double[] a)=>new(a[0],a[1],a[2]);
-    internal LadderMath()
+    internal LadderMath(bool spatial=false)
     {
-        Data=JsonSerializer.Deserialize<LadderModelData>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"data","ladder-model.json")),Design.Json)!;
-        if(Data.Version!="ladder-full-response-1"||Data.Carriers.Length!=30||Data.ChannelBitNm!=133.3)throw new InvalidDataException("Invalid ladder model");
-        White=V(Data.White);off=Data.OffResponse.Select(V).ToArray();halfLog=.5*Math.Log(Data.Carriers[0].Period/Data.Carriers[1].Period);
+        Data=JsonSerializer.Deserialize<LadderModelData>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"data",spatial?"spatial-ladder-model.json":"ladder-model.json")),Design.Json)!;
+        IsSpatial=spatial;
+        if(Data.Version!=(spatial?"spatial-ladder-response-1":"ladder-full-response-1")||Data.Carriers.Length!=(spatial?89:30)||Data.ChannelBitNm!=133.3)throw new InvalidDataException("Invalid ladder model");
+        Slots=spatial?Shared.Value.Data.Carriers:Data.Carriers;
+        White=V(Data.White);off=Data.OffResponse.Select(V).ToArray();halfLog=.5*Math.Log(Slots[0].Period/Slots[1].Period);
         foreach(var c in Data.Carriers){c.Bytes=Convert.FromHexString(c.BytesHex);c.Values=c.Response.Select(V).ToArray();if(c.Bytes.Length!=91||c.Trim.Length!=92)throw new InvalidDataException("Invalid carrier");}
-        var slots=Data.Carriers.SelectMany((c,v)=>Enumerable.Range(0,c.Count).Select(r=>(Position:(r+.5)/c.Count,View:v,Rank:r))).OrderBy(s=>s.Position).ThenBy(s=>s.View).ThenBy(s=>s.Rank).ToArray();
+        var slots=Slots.SelectMany((c,v)=>Enumerable.Range(0,c.Count).Select(r=>(Position:(r+.5)/c.Count,View:v,Rank:r))).OrderBy(s=>s.Position).ThenBy(s=>s.View).ThenBy(s=>s.Rank).ToArray();
         Cycle=slots.Select(s=>s.View).ToArray();Rank=slots.Select(s=>s.Rank).ToArray();
+        slotShares=Slots.Select(c=>c.Count/(double)Cycle.Length*c.Gain).ToArray();
     }
     private LVec Lookup(LVec[] values,double u)
     {double f=Math.Clamp(Math.Abs(u)/Data.UStep,0,values.Length-1);int a=(int)f,b=Math.Min(a+1,values.Length-1);return values[a]+(values[b]-values[a])*(f-a);}
     internal LVec Weights(int k,double designU)
-    {double lam=Math.Log(Math.Max(designU,1e-9)*Data.Carriers[k].Period*Data.ChannelBitNm);double red=Math.Clamp((lam+halfLog-Math.Log(580))/(2*halfLog),0,1),blue=Math.Clamp((Math.Log(490)-lam+halfLog)/(2*halfLog),0,1);return new(red,1-red-blue,blue);}
+    {double wavelength=Math.Max(designU,1e-9)*Data.Carriers[k].Period*Data.ChannelBitNm;
+        if(halfLog<.03)
+        {
+            if(wavelength<470)return new(0,0,1);
+            if(wavelength>600)return new(1,0,0);
+            if(wavelength>510&&wavelength<560)return new(0,1,0);
+        }
+        double lam=Math.Log(wavelength);double red=Math.Clamp((lam+halfLog-Math.Log(580))/(2*halfLog),0,1),blue=Math.Clamp((Math.Log(490)-lam+halfLog)/(2*halfLog),0,1);return new(red,1-red-blue,blue);}
     internal void Affine(double u,double view,Span<LVec> a,out LVec b)
     {
-        Span<LVec> weights=stackalloc LVec[30];
-        for(int k=0;k<weights.Length;k++)weights[k]=Weights(k,u);
-        Affine(weights,view,a,out b);
+        Span<LVec> weights=stackalloc LVec[Data.Carriers.Length];
+        FillWeights(weights,u,out int first,out int end);
+        Affine(weights,first,end,view,a,out b);
     }
-    private void Affine(ReadOnlySpan<LVec> weights,double view,Span<LVec> a,out LVec b)
+    private void Affine(ReadOnlySpan<LVec> weights,int first,int end,double view,Span<LVec> a,out LVec b)
     {
         double f=Math.Clamp(Math.Abs(view)/Data.UStep,0,off.Length-1);
         int lower=(int)f,upper=Math.Min(lower+1,off.Length-1);double fraction=f-lower;
         b=off[lower]+(off[upper]-off[lower])*fraction;a.Clear();
-        for(int k=0;k<Data.Carriers.Length;k++)
+        for(int k=first;k<end;k++)
         {
+            LVec w=weights[k];
+            if(w.X==0&&w.Y==0&&w.Z==0)continue;
             var c=Data.Carriers[k];
             // All bundled spectra share one angle grid; preserve interpolation order.
             var response=c.Values.Length==off.Length
                 ? c.Values[lower]+(c.Values[upper]-c.Values[lower])*fraction : Lookup(c.Values,view);
-            LVec w=weights[k],difference=(response-b)*(c.Count/(double)Cycle.Length*c.Gain);
+            LVec difference=(response-b)*(IsSpatial?1:c.Count/(double)Cycle.Length*c.Gain);
             if(w.X!=0)a[0]+=difference*w.X;
             if(w.Y!=0)a[1]+=difference*w.Y;
             if(w.Z!=0)a[2]+=difference*w.Z;
         }
         b/=Data.Exposure;for(int k=0;k<3;k++)a[k]/=Data.Exposure;
+    }
+    // Each slot retains the original angular ladder and area allocation. Actual
+    // local carriers bracket its scaled period; blend their measured-in-encoding spectra.
+    internal (int Low,int High,double Blend) Choices(int slot,double u)
+    {
+        double desired=Slots[slot].Period*.31/Math.Max(Math.Abs(u),1e-6);
+        double f=Math.Clamp(Math.Log(desired/Data.Carriers[0].Period)/(2*halfLog),0,Data.Carriers.Length-1);
+        int low=(int)f;return(low,Math.Min(low+1,Data.Carriers.Length-1),f-low);
+    }
+    private void FillWeights(Span<LVec> weights,double u,out int first,out int end)
+    {
+        first=0;end=weights.Length;
+        if(!IsSpatial){for(int k=0;k<weights.Length;k++)weights[k]=Weights(k,u);return;}
+        weights.Clear();first=weights.Length;end=0;
+        Span<LVec> local=stackalloc LVec[Data.Carriers.Length];
+        Span<byte> ready=stackalloc byte[Data.Carriers.Length];ready.Clear();
+        for(int k=0;k<Slots.Length;k++)
+        {
+            var (lo,hi,t)=Choices(k,u);first=Math.Min(first,lo);end=Math.Max(end,hi+1);double share=slotShares[k];
+            // Adjacent slots share carriers. Compute each exact weight once;
+            // retain the original accumulation order and all view samples.
+            if(ready[lo]==0){local[lo]=Weights(lo,u);ready[lo]=1;}
+            if(ready[hi]==0){local[hi]=Weights(hi,u);ready[hi]=1;}
+            weights[lo]+=local[lo]*(share*(1-t));weights[hi]+=local[hi]*(share*t);
+        }
+    }
+    internal readonly record struct TurnRecipe(int Slot,double BlendThreshold,double LevelThreshold);
+    internal TurnRecipe PrepareTurn(long turn)
+    {
+        int slot=(int)((turn%Cycle.Length+Cycle.Length)%Cycle.Length),v=Cycle[slot];
+        long cycle=(long)Math.Floor(turn/(double)Cycle.Length),rank=cycle*Slots[v].Count+Rank[slot];
+        double choose=.5+v*.438579021+rank*.4142135623730951;
+        double threshold=.5+v*.7548776662466927+rank*.5698402909980532;
+        return new(v,choose-Math.Floor(choose),threshold-Math.Floor(threshold));
+    }
+    internal byte SpatialCode(LadderPixel bands,double u,double trackAngle)
+        =>SpatialCode(bands,u,PrepareTurn((long)Math.Floor(trackAngle/(2*Math.PI)+.5)));
+    internal struct CarrierCache
+    {
+        internal double Lower,Upper;
+        internal int Id;
+    }
+    internal byte SpatialCode(LadderPixel bands,double u,TurnRecipe turn,ref CarrierCache cache)
+    {
+        // Adjacent samples on this turn usually select the same carrier. Use its interior
+        // interval only; the original logarithmic test decides all near-boundary samples.
+        int id=cache.Id;
+        if(!(u>cache.Lower&&u<cache.Upper))
+        {
+            var (lo,hi,t)=Choices(turn.Slot,u);
+            id=turn.BlendThreshold<t?hi:lo;
+            double step=2*halfLog;
+            double ratio=Slots[turn.Slot].Period*.31/Data.Carriers[0].Period;
+            double lower=id==Data.Carriers.Length-1?0:ratio/Math.Exp((id+turn.BlendThreshold)*step);
+            double upper=id==0?double.PositiveInfinity:ratio/Math.Exp((id-1+turn.BlendThreshold)*step);
+            cache.Id=id;
+            cache.Lower=Math.Max(1e-6,lower)*(1+1e-12);
+            cache.Upper=upper*(1-1e-12);
+        }
+        return Weights(id,u).Dot(bands.Vector)*Slots[turn.Slot].Gain>turn.LevelThreshold?(byte)id:(byte)0x66;
+    }
+    internal byte SpatialCode(LadderPixel bands,double u,TurnRecipe turn)
+    {
+        var (lo,hi,t)=Choices(turn.Slot,u);
+        int id=turn.BlendThreshold<t?hi:lo;
+        return Weights(id,u).Dot(bands.Vector)*Slots[turn.Slot].Gain>turn.LevelThreshold?(byte)id:(byte)0x66;
     }
     internal static double Linear(double v)=>v<=.04045?v/12.92:Math.Pow((v+.055)/1.055,2.4);
     internal static LVec LinearRgb(int argb)=>new(LinearBytes[(argb>>16)&255],LinearBytes[(argb>>8)&255],LinearBytes[argb&255]);
@@ -86,9 +169,9 @@ internal sealed class LadderMath
         var rgb=LinearRgb(argb);if(rgb.Max<=.003)return default;
         // Carrier weights depend only on design u. Share them across all seven
         // fit views without quantizing position or changing the summation order.
-        Span<LVec> weights=stackalloc LVec[30];
-        for(int k=0;k<weights.Length;k++)weights[k]=Weights(k,u);
-        Span<LVec> a=stackalloc LVec[3];Affine(weights,u,a,out var b);
+        Span<LVec> weights=stackalloc LVec[Data.Carriers.Length];
+        FillWeights(weights,u,out int first,out int end);
+        Span<LVec> a=stackalloc LVec[3];Affine(weights,first,end,u,a,out var b);
         var xyz=Xyz(rgb);LVec target=new(xyz.X/D65.X*White.X*.9,xyz.Y*.9,xyz.Z/D65.Z*White.Z*.9);
         double tone=b.Y+Math.Max(.9-b.Y,0)*Math.Pow(xyz.Y,.85),lift=Math.Min(8,tone/Math.Max(target.Y,1e-12));var goal=target*lift;
         LVec derivative=new(Derivative(Math.Max(0,goal.X/White.X))/White.X,Derivative(Math.Max(0,goal.Y/White.Y))/White.Y,Derivative(Math.Max(0,goal.Z/White.Z))/White.Z);
@@ -96,7 +179,8 @@ internal sealed class LadderMath
         double det=a[0].Dot(a[1].Cross(a[2]));var d=goal-b;
         if(Math.Abs(det)>1e-14){s[0]=Math.Clamp(d.Dot(a[1].Cross(a[2]))/det,0,1);s[1]=Math.Clamp(a[0].Dot(d.Cross(a[2]))/det,0,1);s[2]=Math.Clamp(a[0].Dot(a[1].Cross(d))/det,0,1);}else s.Fill(.5);
         Accumulate(a,d,derivative,1,h,rhs);
-        foreach(double view in views){Affine(weights,view,a,out var bv);Accumulate(a,goal-bv,derivative,.25*stability/views.Length,h,rhs);}
+        foreach(double view in views){Affine(weights,first,end,view,a,out var bv);Accumulate(a,goal-bv,derivative,.25*stability/views.Length,h,rhs);}
+        if(IsSpatial)for(int k=0;k<3;k++)if(h[k*3+k]==0)s[k]=0;
         for(int iteration=0;iteration<60;iteration++)
         {double change=0;for(int k=0;k<3;k++){double residual=rhs[k];for(int j=0;j<3;j++)residual-=h[k*3+j]*s[j];double next=Math.Clamp(s[k]+residual/Math.Max(h[k*3+k],1e-15),0,1);change=Math.Max(change,Math.Abs(next-s[k]));s[k]=next;}if(change<2e-8)break;}
         double toe=Math.Clamp((rgb.Max-.003)/(.035-.003),0,1);toe=toe*toe*(3-2*toe);

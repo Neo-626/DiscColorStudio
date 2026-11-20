@@ -11,11 +11,13 @@ A Windows tool for burning color images onto the **data side of ordinary DVD-R d
 - **Measured colour**: uses a table of colors photographed from different textures at different angles, then selects and mixes textures for the target color and disc position. Choose it for color fidelity at the best viewing angle; its viewing range is narrow.
 - **Band ladder**: inspired by [DiscDiffractStudio](https://github.com/Neo-626/DiscDiffractStudio), which uses textures with different periods to show different images in different directions. Here the image stays still. Contributions from different periods are combined to approximately preserve its colors over a range of viewing angles, trading some color fidelity and brightness for a wider viewing range.
 
-Choose a mode in the toolbar. New projects use **Band ladder**. Each image has independent **Disc orientation for viewing** and **Direction toward viewer** settings; enter values or draw an arrow from the image toward the viewer, and change either setting at any time.
+- **Position-adaptive ladder** selects texture periods for each disc position to improve color coverage at the edges of large images.
+
+The toolbar menu between Design area and Save project offers Band ladder, Measured colour, and Position-adaptive ladder. New projects use **Band ladder**. Each image has independent **Disc orientation for viewing** and **Direction toward viewer** settings; enter values or draw an arrow from the image toward the viewer, and change either setting at any time.
 
 **For Band ladder, choose “8,192 cells” under Texture and Detail → Sampling precision for much faster ISO generation. This is the recommended starting point.** Higher settings provide finer sampling and take longer to compute.
 
-v0.8.9 speeds up ISO generation for rotated images while preserving color recipes and sampling precision. A full-ISO benchmark at 32,768 cells improved from 10 min 11 s to 3 min 03 s, with identical output. English and Simplified Chinese are included.
+v0.9.3 · Both ladder modes automatically use a compatible NVIDIA GPU when generating an ISO and fall back to the CPU when needed. The progress window shows the active device. Each image keeps its selected sampling precision.
 
 [Band-ladder guide with screenshots](docs/BandLadder.md) · [Download latest release](https://github.com/Neo-626/DiscColorStudio/releases/latest)
 

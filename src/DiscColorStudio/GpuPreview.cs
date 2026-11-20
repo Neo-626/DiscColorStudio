@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 
 namespace DiscColorStudio;
 
-// Preview-only CUDA backend. Export keeps the reference CPU pipeline.
+// CUDA backend for interactive previews. ISO export uses its own kernels and device state.
 // Default math retains double precision and disables fast/approximate math.
 public static class GpuPreview
 {

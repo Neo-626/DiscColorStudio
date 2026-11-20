@@ -1,4 +1,4 @@
-﻿using System.Drawing.Drawing2D;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 
 namespace DiscColorStudio;
@@ -32,21 +32,30 @@ public sealed class Renderer : IDisposable
         PointF[] corners=[new(-8,-8),new(region.Bounds.Width+8,-8),new(-8,region.Bounds.Height+8),new(region.Bounds.Width+8,region.Bounds.Height+8)];m.TransformPoints(corners);
         float x=(float)layer.Width*unit/2,y=(float)layer.Height*unit/2;
         x+=8*x/width;y+=8*y/height;
-        return corners.All(p=>p.X < -x)||corners.All(p=>p.X>x)||corners.All(p=>p.Y < -y)||corners.All(p=>p.Y>y);
+        return corners.All(p=>p.X < -x)||corners.All(p=>p.X>x)||corners.All(p=>p.Y < -y)||corners.All(p=>p.Y>y)||ImageCoverage(layer,region)==0;
     }
-    internal bool FullyOpaque(Layer layer,RasterRegion region)
+    internal bool FullyOpaque(Layer layer,RasterRegion region)=>layer.Opacity==1&&ImageCoverage(layer,region)==255;
+    // Query immutable source-alpha blocks over an expanded inverse footprint.
+    // Mixed or edge footprints use the original GDI coverage/compositing path.
+    private byte ImageCoverage(Layer layer,RasterRegion region)
     {
-        if(exportImages is null||layer.Kind!="image"||layer.AssetId is null||layer.Opacity!=1)return false;
+        if(exportImages is null||layer.Kind!="image"||layer.AssetId is null)return 1;
         float unit=region.Size/120f;using var m=new Matrix();
         if(RasterGrid.IsTiled(region.Size))m.Translate((float)((layer.X+60)/region.Step-region.Bounds.X),(float)((layer.Y+60)/region.Step-region.Bounds.Y));
         else m.Translate(region.Size/2f+(float)layer.X*unit-region.Bounds.X,region.Size/2f+(float)layer.Y*unit-region.Bounds.Y);
         m.Rotate((float)layer.Rotation);m.Invert();
         PointF[] corners=[new(-8,-8),new(region.Bounds.Width+8,-8),new(-8,region.Bounds.Height+8),new(region.Bounds.Width+8,region.Bounds.Height+8)];m.TransformPoints(corners);
         float halfWidth=(float)layer.Width*unit/2,halfHeight=(float)layer.Height*unit/2;
-        if(corners.Any(p=>p.X<=-halfWidth||p.X>=halfWidth||p.Y<=-halfHeight||p.Y>=halfHeight))return false;
+        if(corners.Any(p=>p.X<=-halfWidth||p.X>=halfWidth||p.Y<=-halfHeight||p.Y>=halfHeight))return 1;
         using var raw=exportImages.Acquire(layer,true);
         float padX=4*2*halfWidth/raw.Image.Width,padY=4*2*halfHeight/raw.Image.Height;
-        return raw.Opaque&&corners.All(p=>p.X>-halfWidth+padX&&p.X<halfWidth-padX&&p.Y>-halfHeight+padY&&p.Y<halfHeight-padY);
+        if(!corners.All(p=>p.X>-halfWidth+padX&&p.X<halfWidth-padX&&p.Y>-halfHeight+padY&&p.Y<halfHeight-padY))return 1;
+        var footprint=Rectangle.FromLTRB(
+            (int)Math.Floor((corners.Min(p=>p.X)+halfWidth)/(2*halfWidth)*raw.Image.Width)-4,
+            (int)Math.Floor((corners.Min(p=>p.Y)+halfHeight)/(2*halfHeight)*raw.Image.Height)-4,
+            (int)Math.Ceiling((corners.Max(p=>p.X)+halfWidth)/(2*halfWidth)*raw.Image.Width)+4,
+            (int)Math.Ceiling((corners.Max(p=>p.Y)+halfHeight)/(2*halfHeight)*raw.Image.Height)+4);
+        return raw.Coverage(footprint);
     }
     private readonly Dictionary<string, Bitmap> comparisonPreviews = [];
     private readonly Dictionary<string,LadderField> ladderFields=[];
@@ -199,14 +208,15 @@ public sealed class Renderer : IDisposable
                 // of pixels wide. Clip the source to this tile, retaining interpolation
                 // neighbours and the original affine transform (no resampling shortcut).
                 var src = new RectangleF(0, 0, image.Width, image.Height);
-                if (region.Size >= 65536)
+                if (region.Size >= 65536 || (exportImages is not null && layer.Rotation%360!=0 && Environment.GetEnvironmentVariable("DISC_EXPORT_REFERENCE_RASTER")!="1"))
                 {
                     PointF[] corners = [new(0,0),new(bitmap.Width,0),new(0,bitmap.Height),new(bitmap.Width,bitmap.Height)];
                     using var inverse = g.Transform; inverse.Invert(); inverse.TransformPoints(corners);
-                    float left = Math.Max(0, (float)Math.Floor((corners.Min(p=>p.X)-rect.Left)/rect.Width*image.Width)-4);
-                    float top = Math.Max(0, (float)Math.Floor((corners.Min(p=>p.Y)-rect.Top)/rect.Height*image.Height)-4);
-                    float right = Math.Min(image.Width, (float)Math.Ceiling((corners.Max(p=>p.X)-rect.Left)/rect.Width*image.Width)+4);
-                    float bottom = Math.Min(image.Height, (float)Math.Ceiling((corners.Max(p=>p.Y)-rect.Top)/rect.Height*image.Height)+4);
+                    float padX=(float)Math.Ceiling(Math.Max(4,4*image.Width/rect.Width)),padY=(float)Math.Ceiling(Math.Max(4,4*image.Height/rect.Height));
+                    float left = Math.Max(0, (float)Math.Floor((corners.Min(p=>p.X)-rect.Left)/rect.Width*image.Width)-padX);
+                    float top = Math.Max(0, (float)Math.Floor((corners.Min(p=>p.Y)-rect.Top)/rect.Height*image.Height)-padY);
+                    float right = Math.Min(image.Width, (float)Math.Ceiling((corners.Max(p=>p.X)-rect.Left)/rect.Width*image.Width)+padX);
+                    float bottom = Math.Min(image.Height, (float)Math.Ceiling((corners.Max(p=>p.Y)-rect.Top)/rect.Height*image.Height)+padY);
                     if (right<=left || bottom<=top) { g.Restore(saved); continue; }
                     src = RectangleF.FromLTRB(left,top,right,bottom);
                 }

@@ -4,6 +4,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if(args.Length==1&&args[0]==ExportRasterWorker.Argument)return ExportRasterWorker.Run();
         ApplicationConfiguration.Initialize();
         try
         {

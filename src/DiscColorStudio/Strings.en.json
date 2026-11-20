@@ -1,4 +1,6 @@
 {
+  "CPU · CUDA 不可用": "CPU · CUDA unavailable",
+  "CUDA 已中断，正在使用 CPU 重新生成镜像…": "CUDA interrupted. Restarting ISO generation on the CPU…",
   "\n请确认该工程已应用最终标定参数。": "\nConfirm that this project contains the final calibration.",
   "\n请补导入 DIS 校准工程，图层和排版会保留。": "\nImport a calibrated DIS project to continue. Your layers and layout are retained.",
   "\n镜像位置：": "\nISO location: ",
@@ -357,5 +359,7 @@
   "观看这张图片时，整张光盘绕盘心顺时针旋转的角度。": "Clockwise rotation of the whole disc about its hub when viewing this image.",
   "图片转到所设摆位后，指向观察者的方向：右 0°、下 90°、左 180°、上 270°。": "Direction from the image toward the viewer in the viewing pose: right 0°, down 90°, left 180°, up 270°.",
   "计算周期梯配方：{0} · 已计算 {1:N0} 个采样点 · {2:0} 秒": "Computing ladder recipes: {0} · {1:N0} samples computed · {2:0} s",
-  "准备图片颜色：{0} · {1:0} 秒": "Preparing image colours: {0} · {1:0} s"
+  "准备图片颜色：{0} · {1:0} 秒": "Preparing image colours: {0} · {1:0} s",
+  "位置自适应周期梯": "Position-adaptive ladder",
+  "位置自适应：按盘面坐标扩展周期，改善大图边缘的波段覆盖。旧周期梯可用于对照。": "Position adaptive: extend periods at each disc coordinate to improve spectral coverage at large-image edges. Use the original ladder for comparison."
 }

@@ -1,8 +1,10 @@
-# Band ladder · v0.8.7
+# Band ladder · v0.9.3
 
 **English** | [简体中文](BandLadder.zh-CN.md)
 
-**Band ladder trades color fidelity and brightness for a wider viewing-angle range.** Select **Band ladder** or **Measured colour** in the toolbar. New projects start in Band ladder mode; existing projects retain their saved method.
+**Band ladder trades color fidelity and brightness for a wider viewing-angle range.** The toolbar menu between Design area and Save project offers Band ladder, Measured colour, and Position-adaptive ladder. New projects start in Band ladder mode; existing projects retain their saved method.
+
+Both ladder modes automatically use a compatible NVIDIA GPU when generating an ISO and fall back to the CPU when needed. The progress window shows the active device. Each image keeps its selected sampling precision.
 
 ## Create a design
 

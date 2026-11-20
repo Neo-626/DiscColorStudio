@@ -7,6 +7,13 @@ namespace DiscColorStudio;
 internal sealed class LadderWorkQueue(CancellationToken cancellation,int workers):IDisposable
 {
     private readonly ConcurrentQueue<Action> jobs=new();
+    private readonly ConcurrentQueue<Action> ahead=new();
+    private int aheadCount;
+    internal bool Ahead(Action action)
+    {
+        if(Interlocked.Increment(ref aheadCount)>workers*2){Interlocked.Decrement(ref aheadCount);return false;}
+        ahead.Enqueue(()=>{try{action();}finally{Interlocked.Decrement(ref aheadCount);}});Wake();return true;
+    }
     private readonly object gate=new();
     private readonly CancellationTokenSource stopped=CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     private ExceptionDispatchInfo? failure;
@@ -18,16 +25,18 @@ internal sealed class LadderWorkQueue(CancellationToken cancellation,int workers
         Interlocked.CompareExchange(ref failure,ExceptionDispatchInfo.Capture(error),null);
         stopped.Cancel();Wake();
     }
-    internal void Assist(Func<bool>? complete=null)
+    // Only top-level tile waits may run prefetch. A nested colour/raster wait
+    // can own the source entry or renderer required by that prefetch.
+    internal void Assist(Func<bool>? complete=null,bool allowAhead=false)
     {
         Check();
-        if(jobs.TryDequeue(out var job))
+        if(jobs.TryDequeue(out var job)||(allowAhead&&ahead.TryDequeue(out job)))
         {try{job();}catch(Exception ex){Fail(ex);throw;}}
-        else lock(gate){if(jobs.IsEmpty&&!(complete?.Invoke()??false)){Check();Monitor.Wait(gate,10);}}
+        else lock(gate){if(jobs.IsEmpty&&(!allowAhead||ahead.IsEmpty)&&!(complete?.Invoke()??false)){Check();Monitor.Wait(gate,10);}}
     }
-    internal void Until(Func<bool> complete)
+    internal void Until(Func<bool> complete,bool allowAhead=false)
     {
-        while(!complete()){Check();Assist(complete);}
+        while(!complete()){Check();Assist(complete,allowAhead);}
         Check();
     }
     internal void ForRows(int count,Action<int> row)=>Schedule(count,row,8);
@@ -71,5 +80,5 @@ internal sealed class LadderWorkQueue(CancellationToken cancellation,int workers
         internal void CloseAndWait()
         {lock(sync){closed=true;while(active!=0)Monitor.Wait(sync);}}
     }
-    public void Dispose(){stopped.Dispose();jobs.Clear();}
+    public void Dispose(){stopped.Dispose();jobs.Clear();ahead.Clear();}
 }

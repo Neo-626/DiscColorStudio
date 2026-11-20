@@ -38,7 +38,19 @@ public static class DvdImageEncoder
     }
     internal static void Write(Design design,Stream output,uint start,uint count,IProgress<EncodingProgress>? progress,CancellationToken cancellation)
     {
-        if(design.UsesLadder){LadderEncoder.Write(design,output,start,count,progress,cancellation);return;}
+        if(design.UsesLadder)
+        {
+            long rewind=output.CanSeek&&output.Position==output.Length?output.Position:-1;
+            try { LadderEncoder.Write(design,output,start,count,progress,cancellation); }
+            catch(CudaLadderFit.CudaExportException) when(rewind>=0&&!cancellation.IsCancellationRequested)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                output.Position=rewind;output.SetLength(rewind);
+                progress?.Report(new(Ui.Text("CUDA 已中断，正在使用 CPU 重新生成镜像…"),0));
+                LadderEncoder.Write(design,output,start,count,progress,cancellation);
+            }
+            return;
+        }
         using var sampler=new Sampler(design,cancellation);sampler.Prepare(progress,cancellation);
         var g=design.Geometry;
         var mapping=new ImageMappingOptions(checked((uint)g.Sectors),g.InnerRadiusMm,g.OuterRadiusMm,133.3,0,true,128,1,PitchLinear:g.PitchLinear,PitchQuadratic:g.PitchQuadratic,PitchCubic:g.PitchCubic);

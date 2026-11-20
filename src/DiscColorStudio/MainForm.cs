@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 
 namespace DiscColorStudio;
 
@@ -20,7 +20,7 @@ public sealed class MainForm : ResponsiveForm
     private readonly Button[] bands=new Button[8];
     private readonly Button allColors=new(){Text=Ui.Text("全部颜色"),AutoSize=true,MinimumSize=new Size(0,32),Padding=new Padding(4,3,4,3),FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(231,235,241),Margin=new Padding(0,0,0,6)};
     private readonly WrappingCheckBox enableColors=new(){Text=Ui.Text("启用颜色调整"),AutoSize=true},preferDark=new(){Text=Ui.Text("暗部增强 · DIS 灰阶纹理"),AutoSize=true};
-    private readonly ComboBox colourMethod=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=190};
+    private readonly ComboBox colourMethod=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=245};
     private readonly Label simulationCaption=new(){AutoSize=true,Text=Ui.Text("模拟预览"),Margin=new Padding(0,6,8,0),ForeColor=Color.SlateGray};
     private Label precisionCaption=null!;
     private readonly ComboBox previewMode=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=210};
@@ -58,7 +58,8 @@ public sealed class MainForm : ResponsiveForm
         var toolbar=new WrappingFlowPanel{Dock=DockStyle.Top,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,MinimumSize=new Size(0,48),Padding=new Padding(10,6,8,6),WrapContents=true,BackColor=Color.White};
         toolbar.Controls.AddRange([Button(Ui.Text("导入图片"),Import),Button(Ui.Text("添加文字"),()=>Add("text")),Button(Ui.Text("矩形"),()=>Add("rectangle")),Button(Ui.Text("椭圆"),()=>Add("ellipse")),Button(Ui.Text("撤销"),Undo),Button(Ui.Text("重做"),Redo),Button(Ui.Text("整盘"),Canvas.FitDisc),Button(Ui.Text("设计区"),Canvas.FocusDesign)]);
         toolbar.Controls.Add(colourMethod);
-        colourMethod.SelectedIndexChanged+=(_,_)=>{if(loading||Document is null)return;PushUndo();Document.ColourMethod=colourMethod.SelectedIndex==0?"ladder":"measured";ContinuousDesign.Prepare(Document);Document.Format=Document.Layers.Any(l=>l.LadderViewing is not null)?"disc-color-design-v8":Document.Layers.Any(l=>l.LadderPlacement is not null)?"disc-color-design-v7":Document.Layers.Any(l=>l.LadderObservation is not null)?"disc-color-design-v6":Document.UsesLadder?"disc-color-design-v5":"disc-color-design-v4";RefreshInspector();Changed();};
+        hints.SetToolTip(colourMethod,Ui.Text("位置自适应：按盘面坐标扩展周期，改善大图边缘的波段覆盖。旧周期梯可用于对照。"));
+        colourMethod.SelectedIndexChanged+=(_,_)=>{if(loading||Document is null)return;PushUndo();Document.ColourMethod=colourMethod.SelectedIndex==2?"spatial-ladder":colourMethod.SelectedIndex==0?"ladder":"measured";Document.LadderModelVersion=Document.UsesSpatialLadder?"spatial-ladder-response-1":"ladder-full-response-1";SpatialLadder.Prepare(Document);ContinuousDesign.Prepare(Document);Document.Format=Document.UsesSpatialLadder?"disc-color-design-v9":Document.Layers.Any(l=>l.LadderViewing is not null)?"disc-color-design-v8":Document.Layers.Any(l=>l.LadderPlacement is not null)?"disc-color-design-v7":Document.Layers.Any(l=>l.LadderObservation is not null)?"disc-color-design-v6":Document.UsesLadder?"disc-color-design-v5":"disc-color-design-v4";RefreshInspector();Changed();};
         toolbar.Controls.Add(Button(Ui.Text("保存工程"),()=>Save(false)));
         var burn=Button(Ui.Text("烧录光盘…"),BurnDisc);burn.BackColor=Color.FromArgb(37,110,210);burn.ForeColor=Color.White;burn.FlatStyle=FlatStyle.Flat;toolbar.Controls.Add(burn);
         toolbar.Controls.Add(Button(Ui.Text("DIS 校准…"),ImportGeometry));
@@ -259,7 +260,7 @@ public sealed class MainForm : ResponsiveForm
     private void RefreshInspector()
     {
         loading=true;var l=Canvas.Selected;bool image=l?.Kind=="image";
-        colourMethod.Items.Clear();colourMethod.Items.AddRange([Ui.Text("周期梯保色"),Ui.Text("实测彩色")]);colourMethod.SelectedIndex=Document.UsesLadder?0:1;
+        colourMethod.Items.Clear();colourMethod.Items.AddRange([Ui.Text("周期梯保色"),Ui.Text("实测彩色"),Ui.Text("位置自适应周期梯")]);colourMethod.SelectedIndex=Document.UsesSpatialLadder?2:Document.UsesLadder?0:1;
         banding.SetLabel(Document.UsesLadder?"视角平衡":"条带平滑");mixing.Visible=preferDark.Visible=!Document.UsesLadder;precision.Visible=precisionCaption.Visible=true;RefreshViewing();
         hints.SetToolTip(banding,Ui.Text(Document.UsesLadder?"兼顾双眼与轻微倾斜时的颜色。提高强度会在中心颜色与相邻视角之间折中。":"提高强度，让相邻角度的纹理配方过渡更平滑。"));
         directionSection.Visible=Document.UsesLadder;directionSection.Body.Enabled=l is not null;
@@ -294,7 +295,7 @@ public sealed class MainForm : ResponsiveForm
     private void Select(string? id){if(Canvas.SelectedId!=id)Canvas.CancelObservationArrow();Canvas.SelectedId=id;RefreshLayers();RefreshInspector();Canvas.Invalidate();}
     private void SetDocument(Design design,string? path)
     {
-        bool migrated=ContinuousDesign.Prepare(design);design.Format=design.Layers.Any(l=>l.LadderViewing is not null)?"disc-color-design-v8":design.Layers.Any(l=>l.LadderPlacement is not null)?"disc-color-design-v7":design.Layers.Any(l=>l.LadderObservation is not null)?"disc-color-design-v6":design.UsesLadder?"disc-color-design-v5":"disc-color-design-v4";
+        SpatialLadder.Prepare(design);bool migrated=ContinuousDesign.Prepare(design);design.Format=design.UsesSpatialLadder?"disc-color-design-v9":design.Layers.Any(l=>l.LadderViewing is not null)?"disc-color-design-v8":design.Layers.Any(l=>l.LadderPlacement is not null)?"disc-color-design-v7":design.Layers.Any(l=>l.LadderObservation is not null)?"disc-color-design-v6":design.UsesLadder?"disc-color-design-v5":"disc-color-design-v4";
         Canvas.CancelObservationArrow();sharedReference=null;headShift.Value=0;Document=design;Canvas.Document=design;RefreshViewing();Canvas.ViewMode=0;Canvas.Simulation=new();viewingLoading=true;previewMode.SelectedIndex=0;observation.SelectedIndex=0;viewRotation.Value=viewTiltX.Value=viewTiltY.Value=0;viewingLoading=false;Canvas.SelectedId=design.Layers.LastOrDefault()?.Id;
         projectPath=path;dirty=false;undo.Clear();redo.Clear();RefreshLayers();RefreshInspector();Canvas.FitDisc();Schedule();UpdateTitle();
         if(migrated&&path is not null){projectPath=null;dirty=true;UpdateTitle();status.Text=Ui.Text("已切换到连续彩色，保存时将创建新工程。");}
@@ -304,7 +305,7 @@ public sealed class MainForm : ResponsiveForm
     { string? selected = Canvas.SelectedId; Document = d; Canvas.Document = d; Canvas.SelectedId = d.Layers.Any(l => l.Id == selected) ? selected : d.Layers.LastOrDefault()?.Id; RefreshLayers(); RefreshInspector(); Changed(); }
     private void Undo() { if (undo.Count == 0) return; redo.Push(Document.Clone()); Restore(undo.Pop()); }
     private void Redo() { if (redo.Count == 0) return; undo.Push(Document.Clone()); Restore(redo.Pop()); }
-    private void Changed(bool title = true) { bool wasDirty = dirty; dirty = true; if (title || !wasDirty) UpdateTitle(); Schedule(); }
+    private void Changed(bool title = true) { SpatialLadder.Prepare(Document);bool wasDirty = dirty; dirty = true; if (title || !wasDirty) UpdateTitle(); Schedule(); }
     private void Schedule() { Canvas.InvalidateArtwork(); if(!redraw.Enabled)redraw.Start(); }
     private void UpdateTitle() => Text = $"{(dirty ? "● " : "")}{Document.Name} — Disc Color Studio {typeof(MainForm).Assembly.GetName().Version!.ToString(3)}";
 
